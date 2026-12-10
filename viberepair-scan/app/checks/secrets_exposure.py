@@ -10,7 +10,9 @@ to first/last 4 characters. Bodies are size-capped by the HTTP client.
 """
 from __future__ import annotations
 
+import math
 import re
+from collections import Counter
 from html.parser import HTMLParser
 from typing import Iterable
 from urllib.parse import urljoin
@@ -64,6 +66,36 @@ def _looks_like_placeholder(value: str) -> bool:
     return any(ph in low for ph in P.placeholder_denylist())
 
 
+def _shannon_entropy(s: str) -> float:
+    if not s:
+        return 0.0
+    n = len(s)
+    return -sum((c / n) * math.log2(c / n) for c in Counter(s).values())
+
+
+# Characters that mean the "value" is really a code fragment / template literal,
+# not a credential. Minified JS is full of these (e.g. `apiKey:${this.x}`).
+_CODE_CHARS = set("${}()+%<>:;,`\\ \t\n*&|!?^")
+_KEYISH = re.compile(r"[A-Za-z0-9_\-./=~]+")
+
+
+def _is_plausible_secret(value: str) -> bool:
+    """Strict gate for LOW-confidence / contextual patterns, so we don't flag
+    minified-code fragments or public config as if they were secrets."""
+    v = value.strip().strip("'\"`")
+    if len(v) < 12:
+        return False
+    if any(ch in _CODE_CHARS for ch in v):
+        return False
+    if not _KEYISH.fullmatch(v):
+        return False
+    # Real keys/tokens almost always mix letters and digits.
+    if not (any(c.isalpha() for c in v) and any(c.isdigit() for c in v)):
+        return False
+    # Low-entropy strings (repeated words, dotted identifiers) are not secrets.
+    return _shannon_entropy(v) >= 3.0
+
+
 def _scan_text(text: str, source: str) -> list[dict]:
     """Return raw hits: [{rule, value, severity, visibility, source}]."""
     hits = []
@@ -72,6 +104,10 @@ def _scan_text(text: str, source: str) -> list[dict]:
             # Prefer a capture group (the actual secret) when present.
             value = m.group(1) if m.groups() else m.group(0)
             if not value or _looks_like_placeholder(value):
+                continue
+            # Loose/contextual rules must pass a secret-likeness gate to cut the
+            # false positives seen in minified bundles and public config.
+            if rule.get("visibility") == "context" and not _is_plausible_secret(value):
                 continue
             hits.append({
                 "rule": rule,
