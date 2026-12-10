@@ -15,6 +15,7 @@ from typing import Iterable, Protocol
 
 from ..authorization import Scope
 from ..config import ScanConfig
+from ..engagement import Engagement
 from ..http_client import ScanHTTPClient
 
 
@@ -60,6 +61,7 @@ class CheckContext:
     http: ScanHTTPClient
     config: ScanConfig
     scan_id: int | None = None
+    engagement: Engagement | None = None
 
 
 class Check(Protocol):
@@ -103,6 +105,17 @@ def implemented_checks() -> list[CheckMeta]:
 
 def get(check_id: str) -> CheckMeta | None:
     return _REGISTRY.get(check_id)
+
+
+def skip_note(check_id: str, category: str, reason: str) -> Finding:
+    """A standard INFO finding explaining why an active check did not run."""
+    return Finding(
+        check_id=check_id, category=category, severity=Severity.INFO,
+        title=f"Check not run — {reason}",
+        impact="This check was skipped because it needs operator-supplied inputs "
+               "or a target configuration that was not provided.",
+        fix="Provide the required engagement inputs to run this check.",
+    )
 
 
 def mask_secret(value: str) -> str:

@@ -1,5 +1,5 @@
 """Scan orchestrator: runs selected checks against an authorized scope and
-persists findings. Enforces the destructive-risk gate.
+persists findings. Enforces the active-testing (stage-3) gate.
 """
 from __future__ import annotations
 
@@ -7,11 +7,19 @@ from . import db
 from .authorization import Scope
 from .checks import CheckContext, get as get_check
 from .config import ScanConfig
-from .http_client import RequestBudgetExceeded, ScanHTTPClient
+from .engagement import Engagement
+from .http_client import MethodNotPermitted, RequestBudgetExceeded, ScanHTTPClient
+
+
+def _extra_hosts(engagement: Engagement | None) -> set[str]:
+    if not engagement:
+        return set()
+    return {h.lower() for h in engagement.authorized_subdomains}
 
 
 def run_scan(scan_id: int, scope: Scope, config: ScanConfig,
-             categories: list[str], db_path=None) -> dict:
+             categories: list[str], engagement: Engagement | None = None,
+             db_path=None) -> dict:
     """Run the scan synchronously. Returns a small summary dict."""
     db.set_scan_status(scan_id, "running", db_path=db_path)
     findings_count = 0
@@ -19,9 +27,11 @@ def run_scan(scan_id: int, scope: Scope, config: ScanConfig,
     errors: list[str] = []
 
     try:
-        with ScanHTTPClient(scope, config, scan_id, db_path=db_path) as http:
+        with ScanHTTPClient(scope, config, scan_id, db_path=db_path,
+                            extra_allowed_hosts=_extra_hosts(engagement)) as http:
             http.load_robots()
-            ctx = CheckContext(scope=scope, http=http, config=config, scan_id=scan_id)
+            ctx = CheckContext(scope=scope, http=http, config=config,
+                               scan_id=scan_id, engagement=engagement)
 
             for check_id in categories:
                 meta = get_check(check_id)
@@ -29,13 +39,13 @@ def run_scan(scan_id: int, scope: Scope, config: ScanConfig,
                     skipped.append(f"{check_id}: unknown check")
                     continue
                 if not meta.implemented or meta.factory is None:
-                    skipped.append(f"{check_id}: not implemented in this version (stage 3)")
+                    skipped.append(f"{check_id}: not implemented in this version")
                     continue
-                # Destructive gate.
-                if meta.destructive and not config.accept_destructive_risk:
+                # Stage-3 gate: active checks require the risk acknowledgment.
+                if meta.stage >= 3 and not config.accept_destructive_risk:
                     skipped.append(
-                        f"{check_id}: destructive check skipped "
-                        "(operator did not accept risk / no sandbox configured)")
+                        f"{check_id}: active (stage-3) check skipped — requires the "
+                        "active-testing risk acknowledgment on a target you control")
                     continue
 
                 check = meta.factory()
@@ -45,8 +55,10 @@ def run_scan(scan_id: int, scope: Scope, config: ScanConfig,
                         findings_count += 1
                 except RequestBudgetExceeded as e:
                     errors.append(str(e))
-                    break  # stop the whole scan; we hit the safety ceiling
-                except Exception as e:  # one check failing must not kill the scan
+                    break
+                except MethodNotPermitted as e:
+                    errors.append(f"{check_id}: {e}")
+                except Exception as e:
                     errors.append(f"{check_id}: {type(e).__name__}: {e}")
 
             req_total = http.request_count

@@ -1,46 +1,31 @@
 """Check registry bootstrap.
 
 Importing this package registers all checks. Stage-2 (passive) checks are
-implemented; stage-3 (active/destructive) checks are registered as planned
-placeholders so the UI and API can present the full catalogue, with
-`implemented=False`. Stage-3 checks will additionally gate on
-`config.accept_destructive_risk` and require operator-supplied test accounts /
-sandbox context.
+read-only. Stage-3 (active) checks send real test traffic and are gated by the
+scanner behind the active-testing risk acknowledgment; each also self-skips when
+its operator-supplied inputs are absent.
 """
 from __future__ import annotations
 
 from .base import (  # noqa: F401
     Check, CheckContext, CheckMeta, Finding, Severity,
-    all_checks, implemented_checks, get, register,
+    all_checks, implemented_checks, get, register, skip_note,
 )
 
-# Importing each module runs its register(...) call.
-from . import secrets_exposure  # noqa: F401  (check 1)
-from . import admin_paths       # noqa: F401  (check 2)
-from . import security_headers  # noqa: F401  (check 10)
+# Stage 2 — passive / read-only.
+from . import secrets_exposure     # noqa: F401  (#1)
+from . import admin_paths          # noqa: F401  (#2)
+from . import security_headers     # noqa: F401  (#10)
 
-# --- Stage 3 planned checks (not yet implemented) ----------------------------
-_PLANNED = [
-    ("idor", "IDOR / insecure direct object reference",
-     "Insecure direct object reference", True),
-    ("price_tampering", "Price/quantity tampering",
-     "Price & quantity tampering (sandbox only)", True),
-    ("auth_session", "Auth/session weaknesses",
-     "Auth & session weaknesses", True),
-    ("privilege_escalation", "Privilege escalation via request tampering",
-     "Privilege escalation", True),
-    ("xss_injection", "XSS / injection in user-controlled fields",
-     "XSS / injection (safe canaries)", True),
-    ("prompt_injection", "Prompt injection on embedded chatbots",
-     "Chatbot prompt injection", True),
-    ("file_upload", "Unrestricted file upload",
-     "Unrestricted file upload", True),
-    ("dev_subdomains", "Subdomain / exposed dev-environment check",
-     "Dev/staging subdomain exposure", False),
-]
+# Stage 3 — active (gated).
+from . import idor                 # noqa: F401  (#3)
+from . import price_tampering      # noqa: F401  (#4)
+from . import auth_session         # noqa: F401  (#5)
+from . import privilege_escalation # noqa: F401  (#6)
+from . import xss_injection        # noqa: F401  (#7)
+from . import prompt_injection     # noqa: F401  (#8)
+from . import file_upload          # noqa: F401  (#9)
+from . import dev_subdomains       # noqa: F401  (#11)
 
-for _id, _cat, _name, _destructive in _PLANNED:
-    register(CheckMeta(
-        id=_id, category=_cat, name=_name, stage=3,
-        destructive=_destructive, implemented=False, factory=None,
-    ))
+# Optional external-tool enrichment (opt-in; off by default).
+from . import external_tools       # noqa: F401

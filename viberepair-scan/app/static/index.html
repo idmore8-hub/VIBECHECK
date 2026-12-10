@@ -67,6 +67,25 @@
     <label style="margin-top:10px">Checks to run</label>
     <div id="checks" class="checks"></div>
 
+    <div class="auth" id="activePanel" style="background:#fdecec;border-color:#f0a8a8">
+      <label>
+        <input id="risk" type="checkbox">
+        <span><b>Enable active (stage-3) checks.</b> These send real test traffic
+        (IDOR, tampering, privilege escalation, XSS, prompt injection, file upload).
+        Only tick this for a target you own or control — ideally test/staging.</span>
+      </label>
+      <label style="font-weight:500;font-size:13px;margin-top:8px">
+        <input id="adapters" type="checkbox">
+        <span>Also run Nuclei / testssl.sh enrichment, if installed (optional).</span>
+      </label>
+      <div style="margin-top:8px">
+        <label style="font-weight:500;font-size:13px;">Engagement config (JSON) — test accounts, endpoints, sample URLs</label>
+        <textarea id="engagement" rows="6" placeholder='{"accounts":[{"label":"a","headers":{"Cookie":"session=..."},"role":"user"}], "idor_targets":[{"url":"https://app/api/orders/1001","id_value":"1001"}]}'
+          style="width:100%;font-family:monospace;font-size:12px;padding:8px;border:1px solid var(--line);border-radius:8px"></textarea>
+        <div class="muted" id="engErr"></div>
+      </div>
+    </div>
+
     <div style="margin-top:16px" class="row">
       <button id="start">Start scan</button>
       <span id="startmsg" class="err"></span>
@@ -89,20 +108,24 @@
 const SEV_COLOR={critical:"#b00020",high:"#d9534f",medium:"#e8900c",low:"#3a7bd5",info:"#6c757d"};
 const SEV_ORDER=["critical","high","medium","low","info"];
 let CHECKS=[];
+let ACTIVE_IDS=new Set();
 
 async function loadMeta(){
   const r=await fetch("/api/checks"); const d=await r.json();
   document.getElementById("attestation").textContent=d.required_attestation;
   CHECKS=d.checks;
+  ACTIVE_IDS=new Set(d.checks.filter(c=>c.stage===3).map(c=>c.id));
   const box=document.getElementById("checks");
   box.innerHTML="";
   d.checks.forEach(c=>{
     const div=document.createElement("label");
     div.className="chk"+(c.implemented?"":" planned");
-    const dtag=c.destructive?'<span class="tag destructive">needs sandbox</span>':'';
+    const stag=c.stage===3?'<span class="tag destructive">active</span>':'<span class="tag">passive</span>';
+    const dtag=c.destructive?'<span class="tag destructive">writes data</span>':'';
     const ptag=c.implemented?'':'<span class="tag">planned</span>';
-    div.innerHTML=`<input type="checkbox" value="${c.id}" ${c.implemented&&!c.destructive?'checked':''} ${c.implemented?'':'disabled'}>
-      <span><b>${c.name}</b>${ptag}${dtag}<br><span class="muted">${c.category}</span></span>`;
+    const checked=(c.implemented&&c.stage===2)?'checked':'';
+    div.innerHTML=`<input type="checkbox" value="${c.id}" ${checked} ${c.implemented?'':'disabled'}>
+      <span><b>${c.name}</b>${ptag}${stag}${dtag}<br><span class="muted">${c.category}</span></span>`;
     box.appendChild(div);
   });
 }
@@ -113,15 +136,29 @@ function selectedCategories(){
 
 async function start(){
   const msg=document.getElementById("startmsg"); msg.textContent="";
+  const engErr=document.getElementById("engErr"); engErr.textContent="";
+  let engagement=null;
+  const engRaw=document.getElementById("engagement").value.trim();
+  if(engRaw){
+    try{engagement=JSON.parse(engRaw);}
+    catch(e){engErr.textContent="Engagement JSON is invalid: "+e.message;return;}
+  }
   const body={
     target_url:document.getElementById("url").value.trim(),
     confirmed:document.getElementById("confirm").checked,
     attestation_text:document.getElementById("confirm").checked?document.getElementById("attestation").textContent:"",
     operator_label:document.getElementById("operator").value.trim()||null,
     categories:selectedCategories(),
+    accept_destructive_risk:document.getElementById("risk").checked,
+    config:{enable_adapters:document.getElementById("adapters").checked},
+    engagement:engagement,
   };
   if(!body.target_url){msg.textContent="Enter a target URL.";return;}
   if(!body.confirmed){msg.textContent="You must confirm authorization first.";return;}
+  const activeSelected=selectedCategories().some(id=>ACTIVE_IDS.has(id));
+  if(activeSelected && !body.accept_destructive_risk){
+    msg.textContent="Active checks selected — tick the active-testing box (or deselect them).";return;
+  }
   document.getElementById("start").disabled=true;
   const r=await fetch("/api/scans",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   const d=await r.json();

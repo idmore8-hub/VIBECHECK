@@ -11,6 +11,7 @@ from . import db, reporting
 from .authorization import REQUIRED_ATTESTATION, evaluate_authorization, is_loopback
 from .checks import all_checks
 from .config import STATIC_DIR, ScanConfig
+from .engagement import parse_engagement
 from .scanner import run_scan
 
 app = FastAPI(title="VibeRepair-Scan", version="0.2.0")
@@ -32,6 +33,7 @@ class ScanRequest(BaseModel):
     categories: list[str] = Field(default_factory=list)
     config: dict | None = None
     accept_destructive_risk: bool = False
+    engagement: dict | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -79,9 +81,11 @@ def create_scan(req: ScanRequest) -> dict:
     scope = decision.scope
     config = ScanConfig.from_dict(req.config)
     config.accept_destructive_risk = bool(req.accept_destructive_risk)
+    engagement = parse_engagement(req.engagement)
 
+    # Default to passive (stage-2) checks only; active checks must be chosen.
     categories = req.categories or [m.id for m in all_checks()
-                                     if m.implemented and not m.destructive]
+                                    if m.implemented and m.stage == 2]
 
     scan_id = db.create_scan(scope.base_url, scope.host_key(),
                              config.to_dict(), categories)
@@ -92,7 +96,8 @@ def create_scan(req: ScanRequest) -> dict:
 
     # Run in a background thread so the UI can poll for results as they arrive.
     thread = threading.Thread(
-        target=run_scan, args=(scan_id, scope, config, categories), daemon=True,
+        target=run_scan, args=(scan_id, scope, config, categories),
+        kwargs={"engagement": engagement}, daemon=True,
     )
     thread.start()
 

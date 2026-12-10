@@ -41,10 +41,19 @@ class ScanConfig:
     verify_tls: bool = True                  # never silently disable TLS verify
     respect_robots: bool = True              # skip paths disallowed by robots.txt
 
-    # --- Risk gates (stage 3 / destructive checks) ---
-    # Read-only checks ignore this. Any check that could change state refuses to
-    # run unless the operator has set this true for the run.
+    # --- Risk gate (stage 3 / active checks) ---
+    # The single active-testing acknowledgment. When False the scanner is
+    # read-only: the HTTP client permits only GET/HEAD and every stage-3 (active)
+    # check self-skips. When True the operator has accepted the risk of active
+    # testing on a target they own/control (ideally test/staging), and the client
+    # additionally permits POST/PUT/PATCH/DELETE.
     accept_destructive_risk: bool = False
+
+    # --- Optional external-tool enrichment (off by default) ---
+    # When True AND the binary is on PATH, run Nuclei / testssl.sh as a second
+    # opinion and fold their results into the report. Heavier and noisier; the
+    # pure-Python checks do not depend on them.
+    enable_adapters: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
