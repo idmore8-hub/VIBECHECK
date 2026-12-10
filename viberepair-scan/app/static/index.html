@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VibeRepair-Scan</title>
+<style>
+  :root{--fg:#1b1f24;--muted:#6c757d;--line:#e5e7eb;--bg:#f7f8fa;--accent:#0f1b2d;}
+  *{box-sizing:border-box;}
+  body{font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;margin:0;
+       color:var(--fg);background:var(--bg);line-height:1.5;}
+  header{background:var(--accent);color:#fff;padding:20px;}
+  header h1{margin:0;font-size:20px;}
+  header .sub{color:#aeb9c6;font-size:13px;}
+  .wrap{max-width:900px;margin:0 auto;padding:20px;}
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;margin:16px 0;}
+  label{font-weight:600;font-size:14px;display:block;margin-bottom:6px;}
+  input[type=text]{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;font-size:14px;}
+  .row{display:flex;gap:12px;flex-wrap:wrap;}
+  .auth{background:#fff8e6;border:1px solid #f0d98a;border-radius:10px;padding:14px;margin:14px 0;}
+  .auth label{font-weight:600;display:flex;gap:10px;align-items:flex-start;}
+  .auth code{background:#fdeec2;padding:1px 5px;border-radius:4px;}
+  .checks{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+  .chk{display:flex;gap:8px;align-items:flex-start;font-size:13px;padding:8px;border:1px solid var(--line);border-radius:8px;}
+  .chk.planned{opacity:.55;background:#fafafa;}
+  .chk .tag{font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px;background:#e5e7eb;color:#555;margin-left:4px;}
+  .chk .tag.destructive{background:#fde0e0;color:#b00020;}
+  button{background:var(--accent);color:#fff;border:0;padding:11px 20px;border-radius:8px;
+         font-size:14px;font-weight:600;cursor:pointer;}
+  button:disabled{opacity:.5;cursor:not-allowed;}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;}
+  .chip{color:#fff;padding:5px 11px;border-radius:999px;font-size:12px;font-weight:600;}
+  .finding{border:1px solid var(--line);border-left-width:5px;border-radius:8px;padding:12px 14px;margin:10px 0;background:#fff;}
+  .finding h4{margin:0 0 4px;font-size:15px;}
+  .finding .loc{font-size:12px;color:var(--muted);word-break:break-all;}
+  .finding p{margin:6px 0;font-size:13px;}
+  .finding .k{color:var(--muted);font-weight:600;}
+  .sev{color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:5px;text-transform:uppercase;}
+  .muted{color:var(--muted);font-size:13px;}
+  .links a{margin-right:14px;font-size:13px;}
+  .status{font-size:13px;padding:4px 10px;border-radius:999px;background:#eef1f4;display:inline-block;}
+  .err{color:#b00020;font-size:13px;}
+</style></head>
+<body>
+<header><div class="wrap">
+  <h1>VibeRepair-Scan</h1>
+  <div class="sub">Authorization-gated, read-only web vulnerability scanner — v1 (passive checks)</div>
+</div></header>
+
+<div class="wrap">
+  <div class="card">
+    <label for="url">Target URL</label>
+    <input id="url" type="text" placeholder="https://example.com" autocomplete="off">
+
+    <div class="auth">
+      <label>
+        <input id="confirm" type="checkbox">
+        <span>I confirm: <code id="attestation">…</code></span>
+      </label>
+      <div class="muted" style="margin-top:8px">No request is sent until this is confirmed.
+        The confirmation and timestamp are recorded in the scan's audit trail. The scan is
+        locked to the host above — subdomains and other hosts are out of scope.</div>
+      <div style="margin-top:8px">
+        <label style="font-weight:500;font-size:13px;">Operator reference (optional)</label>
+        <input id="operator" type="text" placeholder="e.g. engagement #123 / client name" style="margin-top:4px">
+      </div>
+    </div>
+
+    <label style="margin-top:10px">Checks to run</label>
+    <div id="checks" class="checks"></div>
+
+    <div style="margin-top:16px" class="row">
+      <button id="start">Start scan</button>
+      <span id="startmsg" class="err"></span>
+    </div>
+  </div>
+
+  <div id="resultCard" class="card" style="display:none">
+    <div class="row" style="justify-content:space-between;align-items:center">
+      <div><span class="status" id="scanStatus">…</span>
+        <span class="muted" id="scanMeta"></span></div>
+      <div class="links" id="reportLinks"></div>
+    </div>
+    <div class="chips" id="chips"></div>
+    <div id="skipped" class="muted"></div>
+    <div id="findings"></div>
+  </div>
+</div>
+
+<script>
+const SEV_COLOR={critical:"#b00020",high:"#d9534f",medium:"#e8900c",low:"#3a7bd5",info:"#6c757d"};
+const SEV_ORDER=["critical","high","medium","low","info"];
+let CHECKS=[];
+
+async function loadMeta(){
+  const r=await fetch("/api/checks"); const d=await r.json();
+  document.getElementById("attestation").textContent=d.required_attestation;
+  CHECKS=d.checks;
+  const box=document.getElementById("checks");
+  box.innerHTML="";
+  d.checks.forEach(c=>{
+    const div=document.createElement("label");
+    div.className="chk"+(c.implemented?"":" planned");
+    const dtag=c.destructive?'<span class="tag destructive">needs sandbox</span>':'';
+    const ptag=c.implemented?'':'<span class="tag">planned</span>';
+    div.innerHTML=`<input type="checkbox" value="${c.id}" ${c.implemented&&!c.destructive?'checked':''} ${c.implemented?'':'disabled'}>
+      <span><b>${c.name}</b>${ptag}${dtag}<br><span class="muted">${c.category}</span></span>`;
+    box.appendChild(div);
+  });
+}
+
+function selectedCategories(){
+  return [...document.querySelectorAll("#checks input:checked")].map(i=>i.value);
+}
+
+async function start(){
+  const msg=document.getElementById("startmsg"); msg.textContent="";
+  const body={
+    target_url:document.getElementById("url").value.trim(),
+    confirmed:document.getElementById("confirm").checked,
+    attestation_text:document.getElementById("confirm").checked?document.getElementById("attestation").textContent:"",
+    operator_label:document.getElementById("operator").value.trim()||null,
+    categories:selectedCategories(),
+  };
+  if(!body.target_url){msg.textContent="Enter a target URL.";return;}
+  if(!body.confirmed){msg.textContent="You must confirm authorization first.";return;}
+  document.getElementById("start").disabled=true;
+  const r=await fetch("/api/scans",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const d=await r.json();
+  document.getElementById("start").disabled=false;
+  if(!r.ok){msg.textContent=(d.detail&&d.detail.reason)||"Scan refused.";return;}
+  document.getElementById("resultCard").style.display="block";
+  poll(d.scan_id);
+}
+
+async function poll(id){
+  const r=await fetch("/api/scans/"+id); const d=await r.json();
+  render(id,d);
+  if(d.scan.status==="running"||d.scan.status==="pending"){setTimeout(()=>poll(id),1200);}
+}
+
+function render(id,d){
+  const s=d.scan;
+  document.getElementById("scanStatus").textContent=s.status.toUpperCase();
+  document.getElementById("scanMeta").textContent=
+    ` ${s.target_url} · ${d.request_count} requests · ${d.findings.length} findings`;
+  const chips=document.getElementById("chips");
+  chips.innerHTML=SEV_ORDER.map(sv=>`<span class="chip" style="background:${SEV_COLOR[sv]}">${d.counts[sv]||0} ${sv}</span>`).join("");
+  document.getElementById("reportLinks").innerHTML=
+    `<a href="/api/scans/${id}/report.html" target="_blank">HTML report</a>
+     <a href="/api/scans/${id}/report.md" target="_blank">Markdown</a>
+     <a href="/api/scans/${id}/requests" target="_blank">Audit log</a>`;
+  if(s.error){document.getElementById("skipped").innerHTML=`<span class="err">Notes: ${s.error}</span>`;}
+  const fbox=document.getElementById("findings");
+  const sorted=[...d.findings].sort((a,b)=>SEV_ORDER.indexOf(a.severity)-SEV_ORDER.indexOf(b.severity));
+  fbox.innerHTML=sorted.map(f=>`
+    <div class="finding" style="border-left-color:${SEV_COLOR[f.severity]||'#999'}">
+      <h4><span class="sev" style="background:${SEV_COLOR[f.severity]||'#999'}">${f.severity}</span> ${esc(f.title)}</h4>
+      <div class="loc">${esc(f.location||'')}</div>
+      <p><span class="k">What:</span> ${esc(f.evidence||'—')}</p>
+      <p><span class="k">Why it matters:</span> ${esc(f.impact||'—')}</p>
+      <p><span class="k">Fix:</span> ${esc(f.fix||'—')}</p>
+    </div>`).join("")|| '<p class="muted">No findings yet…</p>';
+}
+
+function esc(s){const d=document.createElement("div");d.textContent=s;return d.innerHTML;}
+document.getElementById("start").addEventListener("click",start);
+loadMeta();
+</script>
+</body></html>

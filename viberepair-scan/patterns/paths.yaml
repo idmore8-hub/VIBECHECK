@@ -1,0 +1,132 @@
+# Fixed path wordlists for VibeRepair-Scan.
+#
+# These are SMALL, FIXED lists probed with rate-limited read-only GET/HEAD
+# requests. This is deliberately NOT a brute-force crawler. Path list shapes are
+# seeded from Nuclei exposures/exposed-panels templates and common accidental
+# exposures seen in AI-generated apps.
+#
+# Every probe stays within the authorized scope host. A 200 (or other revealing
+# response) is reported; the scanner never downloads more of a sensitive file
+# than needed to confirm exposure (first bytes only).
+
+# --- Check 1b: accidentally-served sensitive files ---
+sensitive_files:
+  - path: /.env
+    severity: critical
+    why: Environment file with secrets (DB creds, API keys) served publicly.
+  - path: /.env.local
+    severity: critical
+    why: Local environment file served publicly.
+  - path: /.env.production
+    severity: critical
+    why: Production environment file served publicly.
+  - path: /.git/config
+    severity: high
+    why: Exposed .git directory leaks source history and remote URLs.
+  - path: /.git/HEAD
+    severity: high
+    why: Exposed .git directory; full source often reconstructable.
+  - path: /config.json
+    severity: medium
+    why: App config file that may contain secrets or internal settings.
+  - path: /appsettings.json
+    severity: high
+    why: .NET app settings often containing connection strings/secrets.
+  - path: /wp-config.php.bak
+    severity: critical
+    why: WordPress config backup leaks DB credentials and auth salts.
+  - path: /config.php.bak
+    severity: critical
+    why: PHP config backup commonly leaks DB credentials.
+  - path: /.DS_Store
+    severity: low
+    why: macOS metadata file leaks directory/file listing.
+  - path: /backup.sql
+    severity: critical
+    why: Database dump served publicly.
+  - path: /db.sqlite3
+    severity: critical
+    why: SQLite database file served publicly.
+  - path: /docker-compose.yml
+    severity: medium
+    why: Compose file may leak service layout, env vars, credentials.
+  - path: /.aws/credentials
+    severity: critical
+    why: AWS credentials file served publicly.
+  - path: /phpinfo.php
+    severity: medium
+    why: phpinfo() leaks server config, paths, and loaded modules.
+  - path: /server-status
+    severity: medium
+    why: Apache mod_status may expose request/vhost details.
+
+# --- Check 2: unauthenticated admin / debug paths ---
+# A path is a FINDING only if it returns a usable page (e.g. 200) instead of a
+# login redirect (3xx to a login) or 401/403/404. The check inspects the
+# response to decide whether it looks gated.
+admin_debug_paths:
+  - path: /admin
+    severity: high
+    why: Admin panel reachable without authentication.
+  - path: /admin/
+    severity: high
+    why: Admin panel reachable without authentication.
+  - path: /administrator
+    severity: high
+    why: Admin panel reachable without authentication.
+  - path: /dashboard
+    severity: medium
+    why: Dashboard reachable without authentication.
+  - path: /wp-admin/
+    severity: medium
+    why: WordPress admin reachable (confirm it is not just the login form).
+  - path: /debug
+    severity: high
+    why: Debug endpoint reachable; may expose internals or allow actions.
+  - path: /__debug__/
+    severity: high
+    why: Framework debug toolbar reachable (e.g. Django/Flask debug).
+  - path: /api/docs
+    severity: medium
+    why: API docs (OpenAPI/Swagger UI) exposed; maps the attack surface.
+  - path: /swagger
+    severity: medium
+    why: Swagger UI exposed; maps the attack surface.
+  - path: /swagger-ui.html
+    severity: medium
+    why: Swagger UI exposed; maps the attack surface.
+  - path: /openapi.json
+    severity: low
+    why: OpenAPI spec exposed; maps the attack surface.
+  - path: /graphql
+    severity: medium
+    why: GraphQL endpoint; check whether introspection is enabled.
+  - path: /.well-known/security.txt
+    severity: info
+    why: security.txt present (good practice — informational only).
+  - path: /actuator
+    severity: high
+    why: Spring Boot Actuator exposed; can leak config/health/heapdump.
+  - path: /actuator/health
+    severity: medium
+    why: Spring Boot Actuator health endpoint exposed.
+  - path: /metrics
+    severity: low
+    why: Prometheus-style metrics exposed; may leak internal detail.
+  - path: /.env.example
+    severity: info
+    why: Example env file (expected; informational, confirms stack).
+
+# --- Check 11 (stage 3): dev/staging subdomain prefixes ---
+# Listed here for reference; probing these requires SEPARATE authorization
+# because each hostname is outside the originally authorized scope.
+dev_subdomain_prefixes:
+  - dev
+  - staging
+  - stage
+  - test
+  - uat
+  - qa
+  - admin
+  - beta
+  - preview
